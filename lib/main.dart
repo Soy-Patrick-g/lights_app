@@ -1,3 +1,5 @@
+// Keep the Material import compatible with stable Flutter releases.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'theme.dart';
 import 'voice_screen.dart';

@@ -25,8 +25,12 @@ ParseResult parseCommand(String raw) {
   final living = has('living|lounge|sitting');
   final bedroom = has('bedroom|bed room');
 
+  final automatic = has('auto|automatic');
+  final disableAuto = automatic && has('disable|off|stop');
   Mode? mode;
-  if (has('auto|automatic')) {
+  if (disableAuto) {
+    mode = Mode.off;
+  } else if (automatic) {
     mode = Mode.auto;
   } else if (has('off|out')) {
     mode = Mode.off;
@@ -39,12 +43,18 @@ ParseResult parseCommand(String raw) {
     if (all || bedroom) Zone.bedroom,
   ];
 
+  if (zones.isEmpty && automatic) zones = [Zone.living];
+
   if (zones.isEmpty) {
     return const ParseResult.fail(
         'Say which light: living area, bedroom, or all.');
   }
   if (mode == null) {
     return const ParseResult.fail('Say what to do: on, off, or auto.');
+  }
+  if (automatic && zones.length == 1 && zones.single == Zone.bedroom) {
+    return const ParseResult.fail(
+        'Bedroom has no auto mode. Try “turn on bedroom”.');
   }
   if (mode == Mode.auto) {
     zones = zones.where((z) => z.hasAuto).toList();

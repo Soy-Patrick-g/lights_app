@@ -1,3 +1,5 @@
+// Keep the Material import compatible with stable Flutter releases.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'lamp_api.dart';
@@ -11,11 +13,29 @@ class VoiceScreen extends StatefulWidget {
   State<VoiceScreen> createState() => _VoiceScreenState();
 }
 
-class _VoiceScreenState extends State<VoiceScreen> {
+class _VoiceScreenState extends State<VoiceScreen> with WidgetsBindingObserver {
   late final VoiceController c = VoiceController(LampApi())..init();
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Initialize only after the observer is registered.
+    c;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      c.resumePolling();
+    } else {
+      c.pausePolling();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     c.dispose();
     super.dispose();
   }
@@ -82,11 +102,12 @@ class _LinkPill extends StatelessWidget {
     final (label, dot) = switch (c.conn) {
       Conn.online => ('Connected', p.accent),
       Conn.offline => ('Offline. Tap to retry', p.danger),
+      Conn.error => ('Status error. Tap to retry', p.danger),
       Conn.checking => ('Checking…', p.inkSoft),
     };
     return InkWell(
       borderRadius: BorderRadius.circular(24),
-      onTap: c.conn == Conn.offline ? c.refresh : null,
+      onTap: c.conn == Conn.offline || c.conn == Conn.error ? c.refresh : null,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
         child: Padding(
@@ -115,19 +136,27 @@ class _Zones extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final rows = <Widget>[];
     for (final z in Zone.values) {
-      final m = c.zones[z];
-      final lit = m == Mode.on || m == Mode.auto;
+      final zoneStatus = c.status?.zones[z];
+      final m = zoneStatus?.mode;
+      final lit = zoneStatus?.lightOn == true;
       if (rows.isNotEmpty) rows.add(Divider(height: 1, color: p.line));
       rows.add(Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         child: Row(children: [
-          Icon(lit ? Icons.lightbulb : Icons.lightbulb_outline,
-              color: lit ? p.accent : p.inkSoft),
+          Semantics(
+            label: zoneStatus == null
+                ? 'Light state unknown'
+                : (lit ? 'Light on' : 'Light off'),
+            child: Icon(lit ? Icons.lightbulb : Icons.lightbulb_outline,
+                color: lit ? p.accent : p.inkSoft),
+          ),
           const SizedBox(width: 12),
           Text(z.label, style: t.titleMedium),
           const Spacer(),
           Text(
-            m == null ? '–' : '${m.name[0].toUpperCase()}${m.name.substring(1)}',
+            m == null
+                ? '–'
+                : '${m.name[0].toUpperCase()}${m.name.substring(1)}',
             style: t.titleMedium?.copyWith(
                 color: lit ? p.ink : p.inkSoft,
                 fontFeatures: const [FontFeature.tabularFigures()]),
@@ -141,7 +170,15 @@ class _Zones extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: p.line),
       ),
-      child: Column(children: rows),
+      child: Column(children: [
+        ...rows,
+        if (c.statusError != null)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(c.statusError!,
+                style: t.bodyMedium?.copyWith(color: p.danger)),
+          ),
+      ]),
     );
   }
 }
@@ -156,7 +193,9 @@ class _Transcript extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final empty = c.heard.isEmpty;
     final text = empty
-        ? (c.phase == Phase.listening ? 'Listening…' : 'Say “turn on living area”')
+        ? (c.phase == Phase.listening
+            ? 'Listening…'
+            : 'Say “turn on living area”')
         : c.heard;
     final o = c.outcome;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -178,8 +217,10 @@ class _Transcript extends StatelessWidget {
             : o == null
                 ? const SizedBox(height: 24)
                 : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Icon(o.ok ? Icons.check_circle_outline : Icons.error_outline,
-                        size: 20, color: o.ok ? p.accent : p.danger),
+                    Icon(
+                        o.ok ? Icons.check_circle_outline : Icons.error_outline,
+                        size: 20,
+                        color: o.ok ? p.accent : p.danger),
                     const SizedBox(width: 8),
                     Expanded(child: Text(o.text, style: t.bodyLarge)),
                   ]),
@@ -205,7 +246,8 @@ class _MicButton extends StatelessWidget {
       hint: 'Tap to start. Press and hold to talk.',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: busy ? null : (listening ? c.finish : () => c.start(hold: false)),
+        onTap:
+            busy ? null : (listening ? c.finish : () => c.start(hold: false)),
         onLongPressStart: busy ? null : (_) => c.start(hold: true),
         onLongPressEnd: (_) => c.release(),
         child: SizedBox(
@@ -228,7 +270,8 @@ class _MicButton extends StatelessWidget {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: listening ? p.accent : p.surface,
-                border: Border.all(color: listening ? p.accent : p.line, width: 1.5),
+                border: Border.all(
+                    color: listening ? p.accent : p.line, width: 1.5),
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withValues(alpha: 0.12),
@@ -253,6 +296,9 @@ class _QuickCommands extends StatelessWidget {
 
   static const _items = {
     'Living area on': 'turn on living area',
+    'Living area off': 'turn off living area',
+    'Living area auto': 'enable automatic lighting',
+    'Bedroom on': 'turn on bedroom',
     'Bedroom off': 'turn off bedroom',
     'All off': 'turn off all lights',
   };

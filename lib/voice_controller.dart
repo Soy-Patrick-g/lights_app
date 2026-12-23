@@ -7,7 +7,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 import 'command_parser.dart';
 import 'lamp_api.dart';
 
-enum Conn { checking, online, offline }
+enum Conn { checking, online, offline, error }
 
 enum Phase { idle, listening, sending }
 
@@ -24,35 +24,72 @@ class VoiceController extends ChangeNotifier {
   final _stt = SpeechToText();
   bool _ready = false;
   bool _submitted = false;
+  bool _disposed = false;
+  Timer? _poll;
+  Future<void>? _refreshing;
 
   Conn conn = Conn.checking;
   Phase phase = Phase.idle;
   bool holding = false;
-  Map<Zone, Mode> zones = {};
+  LampStatus? status;
+  String? statusError;
   String heard = '';
   double level = 0; // 0..1, drives the mic ring
   Outcome? outcome;
 
   Future<void> init() async {
+    // Start status independently of speech initialization.
+    resumePolling();
     _ready = await _stt.initialize(onError: _onError, onStatus: _onStatus);
-    await refresh();
+  }
+
+  void resumePolling() {
+    if (_disposed || _poll != null) return;
+    refresh();
+    _poll = Timer.periodic(const Duration(seconds: 3), (_) => refresh());
+  }
+
+  void pausePolling() {
+    _poll?.cancel();
+    _poll = null;
   }
 
   Future<void> refresh() async {
-    conn = Conn.checking;
-    notifyListeners();
+    if (_disposed || phase == Phase.sending) return;
+    await _fetchStatus();
+  }
+
+  Future<void> _fetchStatus() {
+    if (_disposed) return Future.value();
+    return _refreshing ??= _loadStatus().whenComplete(() => _refreshing = null);
+  }
+
+  Future<void> _loadStatus() async {
     try {
-      zones = await _api.status();
+      final result = await _api.status();
+      if (_disposed) return;
+      status = result;
+      statusError = null;
       conn = Conn.online;
+    } on LampException catch (e) {
+      if (_disposed) return;
+      status = null;
+      statusError = e.message;
+      conn = Conn.error;
     } catch (_) {
+      if (_disposed) return;
+      status = null;
+      statusError = null;
       conn = Conn.offline;
     }
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> start({required bool hold}) async {
     if (phase != Phase.idle) return;
-    if (!_ready) _ready = await _stt.initialize(onError: _onError, onStatus: _onStatus);
+    if (!_ready) {
+      _ready = await _stt.initialize(onError: _onError, onStatus: _onStatus);
+    }
     if (!_ready) {
       outcome = const Outcome(
           'Voice isn’t available. Allow microphone and speech access in Settings.',
@@ -73,9 +110,12 @@ class VoiceController extends ChangeNotifier {
         level = ((db + 2) / 12).clamp(0.0, 1.0); // approximate across platforms
         notifyListeners();
       },
-      listenFor: const Duration(seconds: 12),
-      pauseFor: const Duration(seconds: 2),
-      listenOptions: SpeechListenOptions(partialResults: true, cancelOnError: true),
+      listenOptions: SpeechListenOptions(
+        partialResults: true,
+        cancelOnError: true,
+        listenFor: const Duration(seconds: 12),
+        pauseFor: const Duration(seconds: 2),
+      ),
     );
   }
 
@@ -127,7 +167,9 @@ class VoiceController extends ChangeNotifier {
     final text = heard.trim();
     if (text.isEmpty) {
       phase = Phase.idle;
-      outcome = const Outcome('Didn’t hear anything. Tap the mic and try again.', ok: false);
+      outcome = const Outcome(
+          'Didn’t hear anything. Tap the mic and try again.',
+          ok: false);
       notifyListeners();
       return;
     }
@@ -150,26 +192,37 @@ class VoiceController extends ChangeNotifier {
     outcome = null;
     notifyListeners();
     try {
+      await _refreshing;
       for (final z in cmd.zones) {
         await _api.set(z, cmd.mode);
       }
-      zones = {...zones, for (final z in cmd.zones) z: cmd.mode};
-      conn = Conn.online;
-      outcome = Outcome(
-          '${cmd.zones.map((z) => z.label).join(' and ')} set to ${cmd.mode.name}.',
-          ok: true);
+      await _fetchStatus();
+      if (conn != Conn.online) {
+        outcome = Outcome(
+            statusError ??
+                'Command sent, but controller status could not be refreshed.',
+            ok: false);
+      } else {
+        outcome = Outcome(
+            '${cmd.zones.map((z) => z.label).join(' and ')} set to ${cmd.mode.name}.',
+            ok: true);
+      }
     } catch (_) {
+      status = null;
       conn = Conn.offline;
       outcome = const Outcome(
           'Couldn’t reach the controller. Check your phone is on the lighting Wi-Fi, then try again.',
           ok: false);
     }
     phase = Phase.idle;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    pausePolling();
+    _api.close();
     _stt.cancel();
     super.dispose();
   }
