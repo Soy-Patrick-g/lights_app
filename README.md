@@ -1,13 +1,29 @@
-# Lights – voice control screen
+# Lights – voice and touch control
 
-1. `flutter create lights_app`, then copy `lib/`, `test/` and `pubspec.yaml` over the generated ones.
-2. `flutter pub get`, then `flutter test` (parser tests) and `flutter run` on a real phone (speech needs a device).
-3. Set the ESP32 address in `lib/lamp_api.dart` (`kControllerUrl`).
+Flutter app for an ESP32 home-lighting prototype. Living supports on, off and
+automatic lighting. Bedroom supports on and off.
 
-ESP32 contract expected by the app:
-- `GET /status` → `{"living":"auto","bedroom":"off"}`
-- `POST /zone/living|bedroom` with `{"mode":"on|off|auto"}` → 200 (bedroom has no auto)
+## Run
 
-Platform setup
-- Android `AndroidManifest.xml`: `RECORD_AUDIO`, `INTERNET`, `android:usesCleartextTraffic="true"` on `<application>`, and a `<queries>` entry for `android.speech.RecognitionService`.
-- iOS `Info.plist`: `NSMicrophoneUsageDescription`, `NSSpeechRecognitionUsageDescription`, `NSLocalNetworkUsageDescription`, and an ATS exception for local HTTP.
+1. Install Flutter and run `flutter pub get`.
+2. Set `kControllerUrl` in `lib/lamp_api.dart` to the ESP32 address.
+3. Connect the phone to the controller’s local Wi-Fi and run `flutter run`.
+4. Run `flutter analyze` and `flutter test` for checks.
+
+Tap a quick command or use the microphone. “Enable automatic lighting” selects
+living auto. “Disable automatic lighting” selects living off. The bulb shows the
+reported output, and the text shows the mode.
+
+## Controller contract
+
+See [docs/api.md](docs/api.md) for endpoints, JSON examples and presentation text.
+
+## Platform setup
+
+- Android needs microphone and internet permissions, local HTTP enabled, and a
+  speech recognition service query.
+- iOS needs microphone, speech recognition and local-network usage descriptions
+  and an appropriate local HTTP transport exception.
+
+Speech recognition and controller connectivity should also be checked on a real
+phone with the ESP32 firmware.
